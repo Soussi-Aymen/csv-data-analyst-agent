@@ -2,13 +2,15 @@
 An intelligent agent designed for ingesting, processing, and analyzing structured data provided in CSV format. It automates common data analysis tasks, identifies key trends, and generates actionable insights and summaries from the datasets.
 
 
-CSV Data Analyst Agent
+CCSV Data Analyst Agent
 
 This project provides a web-based client for interacting with a Python/Flask backend that uses the Gemini API to analyze large CSV files. The front-end client uses HTML and JavaScript to upload files via FormData, and the backend handles the secure API calls and file processing, including logic to send only a small, relevant sample of a large CSV to the Gemini model.
 
 Features
 
 Large File Support: The backend is configured to handle large CSV files (up to 150MB).
+
+Auditable Transparency: The agent provides step-by-step transparency on the analysis process, allowing data scientists to verify the logic and data sampling decisions.
 
 Intelligent Analysis: The Python backend preprocesses the CSV, providing the Gemini model with schema information and a data sample to perform complex analysis based on a user prompt.
 
@@ -90,4 +92,4 @@ Method: POST
 
 Payload: FormData containing csv_file (the uploaded file) and prompt (the analysis query).
 
-The Python code on the server handles the temporary storage and intelligent sampling of the large CSV before passing the contextual data to the Gemini model for analysis.
+The Python code on the server handles the temporary storage and intelligent sampling of the large CSV before passing the contextual data to the Gemini model for analysis
