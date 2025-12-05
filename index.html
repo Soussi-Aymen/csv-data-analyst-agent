@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini CSV Data Analyst Agent</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+        // --- API CLIENT LOGIC ---
+
+        // The Python backend is expected to run locally on port 5000 (Flask default)
+        const BACKEND_API_URL = 'http://127.0.0.1:5000/analyze';
+
+        /**
+         * Generic fetch wrapper with exponential backoff and retry logic.
+         * Used here to communicate with our local Python backend.
+         */
+        async function fetchWithRetry(url, options, retries = 3) {
+            for (let i = 0; i < retries; i++) {
+                try {
+                    const response = await fetch(url, options);
+                    if (!response.ok) {
+                        // Non-retryable error, immediately show failure.
+                        const errorText = await response.text();
+                        console.error("Backend Error Response:", errorText);
+                        throw new Error(`Backend request failed with status ${response.status}: ${errorText}`);
+                    }
+                    return response;
+                } catch (error) {
+                    if (i === retries - 1) {
+                        throw error;
+                    }
+                    // Implement exponential backoff for network/transient issues
+                    const delay = Math.pow(2, i) * 1000 + Math.random() * 1000;
+                    // console.log(`Retrying in ${delay / 1000}s...`); // Debugging line (optional)
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                }
+            }
+        }
+
+        /**
+         * Sends the CSV file and user prompt to the Python backend using FormData.
+         * This supports large file uploads (up to 150MB, configured on the server).
+         */
+        async function analyzeData(csvFile, userPrompt) {
+            // 1. Create a FormData object for multipart/form-data upload
+            const formData = new FormData();
+            formData.append('csv_file', csvFile);
+            formData.append('prompt', userPrompt);
+
+            // 2. Send the request
+            // IMPORTANT: Do NOT set the 'Content-Type' header here; the browser
+            // handles it automatically for FormData, including the boundary string.
+            const response = await fetchWithRetry(BACKEND_API_URL, {
+                method: 'POST',
+                body: formData
+            });
+
+            const result = await response.json();
+
+            // The backend is expected to return a JSON object with a 'result' key
+            return result.result || "Error: The backend did not return a valid analysis result.";
+        }
+
+        // --- UI HANDLERS ---
+
+        const fileInput = document.getElementById('csv-file-input');
+        const promptInput = document.getElementById('prompt-input');
+        const analyzeButton = document.getElementById('analyze-button');
+        const resultContainer = document.getElementById('result-container');
+        const loadingIndicator = document.getElementById('loading-indicator');
+        const csvUploadInfo = document.getElementById('csv-upload-info');
+
+        let uploadedFile = null; // Stores the File object
+
+        // Server is configured for approx 150MB (157286400 bytes)
+        const MAX_FILE_SIZE = 157286400;
+
+        function showResult(text) {
+            // Check if the result includes a markdown code block for proper rendering
+            const formattedText = text
+                .replace(/```python\n/g, '<pre class="bg-gray-200 p-3 rounded-md overflow-x-auto my-2 text-sm">')
+                .replace(/```\n/g, '</pre>');
+
+            resultContainer.innerHTML = `<div class="p-4 bg-gray-50 border border-gray-200 rounded-lg text-left whitespace-pre-wrap">${formattedText}</div>`;
+        }
+
+        function setLoading(isLoading) {
+            analyzeButton.disabled = isLoading;
+            loadingIndicator.classList.toggle('hidden', !isLoading);
+            analyzeButton.querySelector('span').textContent = isLoading ? 'Analyzing...' : 'Analyze CSV';
+        }
+
+        // Handle CSV file selection (just store the file object)
+        fileInput.addEventListener('change', (event) => {
+            const file = event.target.files[0];
+
+            uploadedFile = null;
+            csvUploadInfo.classList.remove('text-green-600', 'text-red-600');
+
+            if (!file) {
+                csvUploadInfo.textContent = 'No file selected.';
+                return;
+            }
+
+            if (file.size > MAX_FILE_SIZE) {
+                showResult(`<p class="text-red-600">File is too large (${(file.size / 1024 / 1024).toFixed(2)} MB). Maximum allowed size is ${(MAX_FILE_SIZE / 1024 / 1024).toFixed(0)}MB (set on server).</p>`);
+                fileInput.value = ''; // Clear the input
+                csvUploadInfo.textContent = `File too large. Max ${(MAX_FILE_SIZE / 1024 / 1024).toFixed(0)}MB.`;
+                csvUploadInfo.classList.add('text-red-600');
+                return;
+            }
+
+            // File is valid, store it
+            uploadedFile = file;
+            csvUploadInfo.textContent = `File ready for upload: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`;
+            csvUploadInfo.classList.add('text-green-600');
+        });
+
+        // Handle the Analysis Button Click
+        analyzeButton.addEventListener('click', async () => {
+            if (!uploadedFile) {
+                showResult('<p class="text-red-600 font-semibold">Please upload a CSV file first.</p>');
+                return;
+            }
+            if (!promptInput.value.trim()) {
+                showResult('<p class="text-red-600 font-semibold">Please enter an analysis prompt.</p>');
+                return;
+            }
+
+            setLoading(true);
+            resultContainer.innerHTML = '';
+            showResult('<div class="text-gray-500 italic">Uploading file and sending request to Python backend for Gemini analysis...</div>');
+
+            try {
+                const resultText = await analyzeData(uploadedFile, promptInput.value.trim());
+                showResult(resultText);
+            } catch (error) {
+                console.error("Analysis failed:", error);
+                showResult(`<p class="text-red-600 font-semibold">Connection or Analysis failed. Make sure your Python backend is running on ${BACKEND_API_URL}.</p><p class="text-xs text-red-400 mt-2">Error: ${error.message}</p>`);
+            } finally {
+                setLoading(false);
+            }
+        });
+
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+
+        /* Style for the pre-wrap result container */
+        #result-container div {
+            word-break: break-word;
+            text-align: left;
+        }
+    </style>
+</head>
+
+<body class="bg-gray-50 min-h-screen p-4 sm:p-8">
+
+    <div class="max-w-4xl mx-auto bg-white shadow-2xl rounded-xl p-6 sm:p-10">
+        <header class="mb-8 border-b pb-4">
+            <h1 class="text-3xl font-extrabold text-indigo-700">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
+                    class="w-8 h-8 inline-block mr-2 align-text-bottom">
+                    <path fill-rule="evenodd"
+                        d="M12 2.25c-5.385 0-9.75 4.365-9.75 9.75s4.365 9.75 9.75 9.75 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25ZM12.75 6a.75.75 0 0 0-1.5 0v6c0 .414.336.75.75.75h4.5a.75.75 0 0 0 0-1.5h-3.75V6Z"
+                        clip-rule="evenodd" />
+                </svg>
+                Data Analyst Client (Connects to Python Backend)
+            </h1>
+            <p class="text-gray-500 mt-1">This client uploads your CSV file to a local Python server for secure Gemini
+                analysis, supporting files up to 150MB.</p>
+        </header>
+
+        <!-- CSV UPLOAD SECTION -->
+        <section class="mb-8">
+            <label for="csv-file-input" class="block text-sm font-medium text-gray-700 mb-2">
+                Step 1: Upload CSV File
+            </label>
+            <input type="file" id="csv-file-input" accept=".csv"
+                class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100">
+            <p id="csv-upload-info" class="mt-2 text-xs text-gray-500 italic">
+                The server is configured to accept large files (up to 150MB). Only a small sample will be sent to the
+                LLM for schema inference.
+            </p>
+        </section>
+
+        <!-- PROMPT SECTION -->
+        <section class="mb-8">
+            <label for="prompt-input" class="block text-sm font-medium text-gray-700 mb-2">
+                Step 2: Enter Your Analysis Prompt
+            </label>
+            <textarea id="prompt-input" rows="4"
+                class="w-full p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500"
+                placeholder="e.g., 'What is the average sale price for products in the 'Electronics' category?'"></textarea>
+        </section>
+
+        <!-- ANALYZE BUTTON -->
+        <button id="analyze-button"
+            class="w-full flex justify-center items-center px-6 py-3 border border-transparent text-base font-medium rounded-xl shadow-lg text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition duration-150 ease-in-out">
+            <span>Analyze CSV</span>
+            <svg id="loading-indicator" class="hidden animate-spin ml-3 h-5 w-5 text-white"
+                xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor"
+                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z">
+                </path>
+            </svg>
+        </button>
+
+        <!-- RESULTS SECTION -->
+        <section class="mt-8">
+            <h2 class="text-xl font-semibold text-gray-700 mb-3">Analysis Result</h2>
+            <div id="result-container"
+                class="min-h-[100px] p-4 bg-gray-100 border border-gray-300 rounded-lg flex items-center justify-center text-gray-500">
+                The analysis result will appear here after starting your Python backend.
+            </div>
+        </section>
+
+    </div>
+
+</body>
+
+</html>
